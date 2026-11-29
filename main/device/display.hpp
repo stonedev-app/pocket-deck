@@ -18,7 +18,7 @@ enum class Backlight : uint8_t {
     Off,   // 消す
 };
 
-/** @brief バックライトの明るさを切り替える。描画は止めない */
+/** @brief バックライトの明るさを切り替える。 */
 void setBacklight(Backlight level);
 
 /**
