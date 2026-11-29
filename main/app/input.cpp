@@ -1,6 +1,9 @@
 #include "app/input.hpp"
 
+#include <esp_timer.h>
+
 #include "audio/volume.hpp"
+#include "device/display.hpp"
 #include "device/keyboard.hpp"
 
 namespace input {
@@ -51,11 +54,74 @@ static bool toAction(const keyboard::KeyEvent &ev, Action &out)
     }
 }
 
+// バックライトを暗くするまでの時間 [us]。 30秒
+static constexpr int64_t kDimAfterUs = 30LL * 1000 * 1000;
+// バックライトを消すまでの時間 [us]。 60秒
+static constexpr int64_t kOffAfterUs = 60LL * 1000 * 1000;
+
+/**
+ * @brief 操作がない時間に応じて、バックライトを暗くする
+ *
+ * @param[in] pressed キーが押されたか
+ * @return true:バックライトを復旧した false:バックライトを復旧していない
+ */
+static bool updateBacklight(bool pressed)
+{
+    // バックライトの明るさ
+    static display::Backlight level = display::Backlight::Full;
+    // 最後にキーが押された時刻 [us]
+    static int64_t lastActive = esp_timer_get_time();
+
+    // 現在時刻 [us]。起動からの経過時間
+    int64_t now = esp_timer_get_time();
+
+    // キーが押されたとき
+    if (pressed) {
+        // 最後にキーが押された時刻を更新する
+        lastActive = now;
+        // 暗い又は消えている状態の場合
+        if (level != display::Backlight::Full) {
+            // バックライトの明るさを戻す
+            level = display::Backlight::Full;
+            display::setBacklight(level);
+            // バックライトを復旧した
+            return true;
+        }
+        // バックライトを復旧していない
+        return false;
+    }
+
+    // キー押下されていないとき
+    // 最後にキーが押されてからの経過時間を取得
+    int64_t idle = now - lastActive;
+    // 経過時間から、バックライトの明るさを判断
+    // 60 秒以上なら消す、30 秒以上なら暗くする、それ未満なら元の明るさ
+    display::Backlight want = idle >= kOffAfterUs ? display::Backlight::Off
+                            : idle >= kDimAfterUs ? display::Backlight::Dim
+                                                  : display::Backlight::Full;
+    // バックライトの明るさが変わった場合
+    if (want != level) {
+        // バックライトを暗くする
+        level = want;
+        display::setBacklight(level);
+    }
+    // バックライトを復旧していない
+    return false;
+}
+
 bool poll(Action &out)
 {
+    // キー押下イベント
     keyboard::KeyEvent ev;
-    if (!keyboard::poll(ev, 0)) return false;
+    // キー押下イベントを取り出す
+    bool pressed = keyboard::poll(ev, 0);
+    // バックライトの状態を更新する
+    if (updateBacklight(pressed)) return false;
+    // キー押下イベントを取り出せなかった場合
+    if (!pressed) return false;
+    // 音量操作
     if (handleVolumeKey(ev)) return false;
+    // キーをアプリケーションの操作に変換する
     return toAction(ev, out);
 }
 
